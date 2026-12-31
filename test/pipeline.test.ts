@@ -251,3 +251,31 @@ describe("findRepos", () => {
     expect(searchCalls).toBe(2);
   });
 });
+
+describe("findRepos scope order and pooled rank", () => {
+  it("runs every README search before any default-scope search", async () => {
+    const scopes: boolean[] = [];
+    const fetchMock = vi.fn<FetchLike>(async (url) => {
+      const u = new URL(url as string);
+      if (!isSearch(u)) return readmeRes("# x");
+      scopes.push(u.searchParams.get("q")!.includes("in:"));
+      return res({ items: [] });
+    });
+    await findRepos({ queries: ["q1", "q2", "q3"] }, fetchMock);
+    expect(scopes).toEqual([true, true, true, false, false, false]);
+  });
+
+  it("keeps the best rank across scopes, not the last one seen", async () => {
+    const fetchMock = vi.fn<FetchLike>(async (url) => {
+      const u = new URL(url as string);
+      if (!isSearch(u)) return readmeRes("# x");
+      // README scope (runs first): target is rank 0. Default scope: rank 2.
+      return u.searchParams.get("q")!.includes("in:")
+        ? res({ items: [item("a/target"), item("a/other")] })
+        : res({ items: [item("a/f1"), item("a/other"), item("a/target")] });
+    });
+    const out = await findRepos({ queries: ["q1"] }, fetchMock);
+    const names = out.candidates.map((c) => c.full_name);
+    expect(names.indexOf("a/target")).toBeLessThan(names.indexOf("a/other"));
+  });
+});

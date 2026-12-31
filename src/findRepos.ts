@@ -92,10 +92,9 @@ export async function findRepos(
     minStars: input.min_stars,
     perPage: PER_QUERY,
   };
-  const tasks = queries.flatMap((q) => [
-    { q, readme: true },
-    { q, readme: false },
-  ]);
+  // All README searches go first: if the 30/min limit runs out, only the extra
+  // default-scope pass is lost.
+  const tasks = [true, false].flatMap((readme) => queries.map((q) => ({ q, readme })));
   const settled = await boundedMap(tasks, SEARCH_CONCURRENCY, (task) =>
     searchRepos(task.q, { ...searchOpts, readme: task.readme }, fetchImpl),
   );
