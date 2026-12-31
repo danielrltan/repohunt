@@ -122,8 +122,8 @@ The agent reads the excerpts and tells you which repo to fork, study, or avoid.
 ## How it works
 
 ```
-queries[]  ->  fan-out search (in:name,description,readme, bounded concurrency)
-           ->  pool & dedupe (record matched_queries)  ->  cheap pre-rank  ->  TRIM
+queries[]  ->  fan-out search in BOTH README + GitHub default scopes (bounded concurrency)
+           ->  2 search calls per query (GitHub search rate limit: 30/min) -> pool & dedupe -> pre-rank -> TRIM
            ->  fetch READMEs for the survivors ONLY  ->  denoise + excerpt
            ->  return structured evidence              (no model call, ever)
 ```

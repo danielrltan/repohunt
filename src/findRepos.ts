@@ -1,7 +1,7 @@
 // findRepos.ts — the find_repos tool handler. Orchestrates the §6 pipeline:
 //
-//   validate → fan-out search (bounded, settled) → pool & dedupe (matched_queries)
-//   → cheap pre-rank (D8) → TRIM to an enrich buffer → enrich READMEs for the
+//   validate → fan-out search in README + default scopes (bounded, settled)
+//   → pool & dedupe (matched_queries) → cheap pre-rank (D8) → TRIM to an enrich buffer → enrich READMEs for the
 //   buffer ONLY → backfill around fetch failures → assemble top max_results.
 //
 // Invariants: no LLM/model call anywhere; READMEs are fetched only for the
@@ -86,18 +86,25 @@ export async function findRepos(
     );
   }
 
-  // 2. Fan-out search with bounded concurrency; settled so one failure is isolated.
+  // 2. Fan-out every query in both scopes with bounded concurrency; settled isolates failures.
   const searchOpts: SearchOptions = {
     language: input.language,
     minStars: input.min_stars,
     perPage: PER_QUERY,
   };
-  const settled = await boundedMap(queries, SEARCH_CONCURRENCY, (q) => searchRepos(q, searchOpts, fetchImpl));
+  const tasks = queries.flatMap((q) => [
+    { q, readme: true },
+    { q, readme: false },
+  ]);
+  const settled = await boundedMap(tasks, SEARCH_CONCURRENCY, (task) =>
+    searchRepos(task.q, { ...searchOpts, readme: task.readme }, fetchImpl),
+  );
 
   // 3. Pool + dedupe by full_name, recording matched_queries and best best-match rank.
   const searchFails = new Set<string>();
   const pool = new Map<string, Ranked>();
-  settled.forEach((res, qi) => {
+  settled.forEach((res, ti) => {
+    const q = tasks[ti].q;
     if (res.status === "rejected") {
       searchFails.add(failReason(res.reason));
       return;
@@ -105,10 +112,10 @@ export async function findRepos(
     res.value.forEach((repo, rank) => {
       const existing = pool.get(repo.full_name);
       if (existing) {
-        if (!existing.matched_queries.includes(queries[qi])) existing.matched_queries.push(queries[qi]);
+        if (!existing.matched_queries.includes(q)) existing.matched_queries.push(q);
         existing.best_match_rank = Math.min(existing.best_match_rank, rank);
       } else {
-        pool.set(repo.full_name, { ...repo, matched_queries: [queries[qi]], best_match_rank: rank });
+        pool.set(repo.full_name, { ...repo, matched_queries: [q], best_match_rank: rank });
       }
     });
   });

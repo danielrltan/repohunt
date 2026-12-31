@@ -59,6 +59,68 @@ describe("findRepos", () => {
     expect(out.candidates.map((c) => c.full_name).sort()).toEqual(["a/one", "a/shared"]);
   });
 
+  it("searches every input query in both README and default scopes", async () => {
+    const searchQs: string[] = [];
+    const fetchMock = vi.fn<FetchLike>(async (url) => {
+      const u = new URL(url as string);
+      if (isSearch(u)) {
+        searchQs.push(u.searchParams.get("q") ?? "");
+        return res({ items: [] });
+      }
+      return readmeRes("# x\n\ny");
+    });
+    await findRepos({ queries: ["q1 foo", "q2 bar"] }, fetchMock);
+
+    expect(searchQs).toHaveLength(4);
+    for (const query of ["q1 foo", "q2 bar"]) {
+      const calls = searchQs.filter((q) => q.startsWith(query));
+      expect(calls).toHaveLength(2);
+      expect(calls.filter((q) => q.includes("in:name,description,readme"))).toHaveLength(1);
+      expect(calls.filter((q) => !q.includes("in:"))).toHaveLength(1);
+    }
+  });
+
+  it("lists an input query once when both scopes return the same repo", async () => {
+    const fetchMock = vi.fn<FetchLike>(async (url) => {
+      const u = new URL(url as string);
+      return isSearch(u) ? res({ items: [item("a/shared")] }) : readmeRes("# Repo\n\nUseful.");
+    });
+    const out = await findRepos({ queries: ["q1"] }, fetchMock);
+    expect(out.candidates).toHaveLength(1);
+    expect(out.candidates[0].matched_queries).toEqual(["q1"]);
+  });
+
+  it("includes repos found only by the default scope", async () => {
+    const fetchMock = vi.fn<FetchLike>(async (url) => {
+      const u = new URL(url as string);
+      if (isSearch(u)) {
+        const q = u.searchParams.get("q") ?? "";
+        return q.includes("in:") ? res({ items: [] }) : res({ items: [item("a/default-only")] });
+      }
+      return readmeRes("# Repo\n\nUseful.");
+    });
+    const out = await findRepos({ queries: ["q1"] }, fetchMock);
+    expect(out.candidates.map((c) => c.full_name)).toEqual(["a/default-only"]);
+    expect(out.candidates[0].matched_queries).toEqual(["q1"]);
+  });
+
+  it("keeps README-scope results when the default-scope search is rate-limited", async () => {
+    const fetchMock = vi.fn<FetchLike>(async (url) => {
+      const u = new URL(url as string);
+      if (isSearch(u)) {
+        const q = u.searchParams.get("q") ?? "";
+        return q.includes("in:")
+          ? res({ items: [item("a/readme-scope")] })
+          : res({ message: "rate limit" }, 403, { "x-ratelimit-remaining": "0" });
+      }
+      return readmeRes("# Repo\n\nUseful.");
+    });
+    const out = await findRepos({ queries: ["q1"] }, fetchMock);
+    expect(out.candidates.map((c) => c.full_name)).toEqual(["a/readme-scope"]);
+    expect(out.candidates[0].matched_queries).toEqual(["q1"]);
+    expect(out.degraded?.reason).toContain("rate limit");
+  });
+
   it("fetches READMEs ONLY for the enrich buffer, not the whole pool (trim-before-enrich)", async () => {
     let readmeFetches = 0;
     const fetchMock = vi.fn<FetchLike>(async (url) => {
@@ -186,6 +248,6 @@ describe("findRepos", () => {
       return readmeRes("# x\n\ny");
     });
     await findRepos({ queries: ["same", "same", "  same  "] }, fetchMock);
-    expect(searchCalls).toBe(1);
+    expect(searchCalls).toBe(2);
   });
 });

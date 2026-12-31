@@ -172,6 +172,8 @@ async function githubRequest<T>(
 export interface SearchOptions {
   language?: string;
   minStars?: number;
+  /** Search name, description, and README. Defaults to true; false uses GitHub's default scope. */
+  readme?: boolean;
   /** Results to pull per query. Defaults to 10 (spec §6.2), clamped to 1–100. */
   perPage?: number;
 }
@@ -212,17 +214,19 @@ function qualifierValue(raw: string): string {
 }
 
 /**
- * Run one keyword search. `in:name,description,readme` is appended so the README
- * body is searched, not just name/description/topics (D6 — default search omits
- * the README). `sort` is intentionally omitted to get GitHub's best-match order;
- * results are returned in that order (the caller uses the index as a signal).
+ * Run one keyword search. By default `in:name,description,readme` is appended so
+ * the README body is searched, not just name/description/topics (D6 — default
+ * search omits the README). Set `readme: false` to use GitHub's default scope.
+ * `sort` is intentionally omitted to get GitHub's best-match order; results are
+ * returned in that order (the caller uses the index as a signal).
  */
 export async function searchRepos(
   query: string,
   opts: SearchOptions = {},
   fetchImpl: FetchLike = fetch,
 ): Promise<RepoMeta[]> {
-  const qualifiers = [query.trim(), "in:name,description,readme"];
+  const qualifiers = [query.trim()];
+  if (opts.readme !== false) qualifiers.push("in:name,description,readme");
   if (opts.language) {
     const lang = qualifierValue(opts.language);
     if (lang) qualifiers.push(`language:${lang}`);

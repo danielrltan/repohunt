@@ -99,6 +99,16 @@ describe("searchRepos", () => {
     ]);
   });
 
+  it("omits in: for the default scope while retaining language and stars", async () => {
+    const fetchMock = vi.fn<FetchLike>(async () => fakeRes({ items: [] }));
+    await searchRepos("rate limit middleware", { readme: false, language: "typescript", minStars: 100 }, fetchMock);
+
+    const q = new URL(fetchMock.mock.calls[0][0] as string).searchParams.get("q")!;
+    expect(q).not.toContain("in:");
+    expect(q).toContain("language:typescript");
+    expect(q).toContain("stars:>=100");
+  });
+
   it("sends the Bearer token but it never leaks into thrown errors", async () => {
     const fetchMock = vi.fn<FetchLike>(async (_url, init) => {
       expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer test-token-do-not-log");
